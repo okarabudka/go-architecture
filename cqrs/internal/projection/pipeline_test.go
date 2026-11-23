@@ -2,7 +2,9 @@ package projection_test
 
 import (
 	"context"
+	"errors"
 	"log/slog"
+	"sync"
 	"testing"
 	"time"
 
@@ -158,6 +160,44 @@ func TestFailedPublishIsRetried(t *testing.T) {
 	}
 	if _, err := p.queries.Member(ctx, memberID); err != nil {
 		t.Fatalf("member after retry: %v", err)
+	}
+}
+
+func TestConcurrentBorrowsLendABookOnce(t *testing.T) {
+	ctx := context.Background()
+	p := newPipeline(t)
+	bookID, err := p.commands.AddBook(ctx, "Dune", "Frank Herbert")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const borrowers = 5
+	errs := make(chan error, borrowers)
+	var wg sync.WaitGroup
+	for range borrowers {
+		memberID, err := p.commands.RegisterMember(ctx, "Reader")
+		if err != nil {
+			t.Fatal(err)
+		}
+		wg.Go(func() {
+			_, err := p.commands.Borrow(ctx, memberID, bookID)
+			errs <- err
+		})
+	}
+	wg.Wait()
+	close(errs)
+
+	var lent int
+	for err := range errs {
+		switch {
+		case err == nil:
+			lent++
+		case !errors.Is(err, command.ErrConflict):
+			t.Errorf("Borrow() = %v", err)
+		}
+	}
+	if lent != 1 {
+		t.Fatalf("book lent %d times, want 1", lent)
 	}
 }
 
