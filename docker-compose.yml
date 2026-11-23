@@ -1,28 +1,76 @@
----
+name: go-architecture
+
+x-service: &service
+  restart: unless-stopped
+  depends_on:
+    postgres:
+      condition: service_healthy
 
 services:
-  app:
-    image: go-architecture:local
-    container_name: go-architecture-app
-    ports:
-      - ${HTTP_PORT:-80}:80
-      - ${HTTPS_PORT:-443}:443
-    depends_on:
-      - postgresql
-    networks:
-      - ps
-
-  postgresql:
-    image: postgres:14-alpine
-    container_name: go-architecture-psql
+  postgres:
+    image: postgres:17-alpine
     environment:
-      - POSTGRES_DB=goarchitecture
-      - POSTGRES_USER=postgres
-      - POSTGRES_PASSWORD=postgres
+      POSTGRES_USER: library
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-library}
     volumes:
-      - ./data:/var/lib/postgresql/data
-    networks:
-      - ps
+      - ./deploy/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U library -d cqrs"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
 
-networks:
-  ps:
+  layered:
+    <<: *service
+    build:
+      context: .
+      args:
+        SERVICE: layered
+    image: go-architecture/layered:local
+    environment:
+      DATABASE_URL: postgres://library:${POSTGRES_PASSWORD:-library}@postgres:5432/layered?sslmode=disable
+    ports:
+      - ${LAYERED_PORT:-8081}:8080
+
+  hexagonal:
+    <<: *service
+    build:
+      context: .
+      args:
+        SERVICE: hexagonal
+    image: go-architecture/hexagonal:local
+    environment:
+      STORAGE: postgres
+      DATABASE_URL: postgres://library:${POSTGRES_PASSWORD:-library}@postgres:5432/hexagonal?sslmode=disable
+    ports:
+      - ${HEXAGONAL_PORT:-8082}:8080
+
+  # The same hexagonal image with the in-memory adapter: only the composition root changes.
+  hexagonal-memory:
+    build:
+      context: .
+      args:
+        SERVICE: hexagonal
+    image: go-architecture/hexagonal:local
+    restart: unless-stopped
+    environment:
+      STORAGE: memory
+    ports:
+      - ${HEXAGONAL_MEMORY_PORT:-8084}:8080
+
+  cqrs:
+    <<: *service
+    build:
+      context: .
+      args:
+        SERVICE: cqrs
+    image: go-architecture/cqrs:local
+    environment:
+      DATABASE_URL: postgres://library:${POSTGRES_PASSWORD:-library}@postgres:5432/cqrs?sslmode=disable
+      OUTBOX_POLL_INTERVAL: 100ms
+    ports:
+      - ${CQRS_PORT:-8083}:8080
+
+volumes:
+  pgdata:
