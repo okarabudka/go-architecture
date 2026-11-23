@@ -1,23 +1,21 @@
-FROM golang:1.22-alpine AS builder
-LABEL authors="alexander.karabudka"
+# One Dockerfile for every style: docker build --build-arg SERVICE=layered .
+FROM golang:1.27-alpine AS builder
 
-WORKDIR /usr/local/src
+ARG SERVICE
+RUN test -n "$SERVICE" || (echo "build with --build-arg SERVICE=layered|hexagonal|cqrs" && false)
 
-RUN apk --no-cache add bash git make gcc gettext musl-dev
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN --mount=type=cache,target=/go/pkg/mod go mod download
 
-#dependencies
-COPY ["go.mod", "go.sum", "./"]
-RUN go mod download
-
-#build
-COPY cmd ./
 COPY internal ./internal
-RUN go build -o ./bin/app app/main.go
+COPY ${SERVICE} ./${SERVICE}
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/app ./${SERVICE}
 
-FROM alpine AS runner
+FROM gcr.io/distroless/static-debian12:nonroot
 
-COPY --from=builder /usr/local/src/bin/app /
-COPY configs/config.yaml /config.yaml
-
-CMD ["/app"]
-
+COPY --from=builder /out/app /app
+USER nonroot:nonroot
+EXPOSE 8080
+ENTRYPOINT ["/app"]
