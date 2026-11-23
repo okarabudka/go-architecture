@@ -94,8 +94,8 @@ flowchart LR
         app["app<br/>use cases + ports"] --> domain["domain<br/>entities and rules, stdlib only"]
     end
     http["adapter/httpapi<br/>driving"] --> app
-    pg["adapter/postgres"] -. implements app.Store .-> app
-    mem["adapter/memory"] -. implements app.Store .-> app
+    pg["adapter/postgres"] -.->|implements app.Store| app
+    mem["adapter/memory"] -.->|implements app.Store| app
     main["main.go<br/>composition root"] --> http
     main --> pg
     main --> mem
